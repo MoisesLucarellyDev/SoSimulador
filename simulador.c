@@ -62,7 +62,7 @@ void enfileirar(Fila* f, Processo* p) {
         printf("Erro: Fila cheia!\n");
         return;
     }
-    // O operador % (módulo) é o segredo para fazer a fila ser "circular"
+    
     f->fim = (f->fim + 1) % f->capacidade; 
     f->processos[f->fim] = p;
     f->tamanho++;
@@ -126,7 +126,7 @@ void executarSimulacao(Processo processos[], int num_processos, int quantum, int
         if (processo_no_disco == NULL && !filaVazia(fila_disco)) {
             processo_no_disco = desenfileirar(fila_disco);
             processo_no_disco->estado = NO_DISCO;
-            tempo_uso_disco_atual = processo_no_disco->tempo_disco_executado; // Retoma de onde parou (se aplicável)
+            tempo_uso_disco_atual = processo_no_disco->tempo_disco_executado;
         }
 
         // ---------------------------------------------------------
@@ -168,12 +168,12 @@ void executarSimulacao(Processo processos[], int num_processos, int quantum, int
         // ---------------------------------------------------------
         // Todo processo que está na fila de prontos está esperando
         for (int i = 0; i < fila_prontos->tamanho; i++) {
-            // Um pequeno truque para varrer a fila circular sem retirá-los
+        
             int index = (fila_prontos->inicio + i) % fila_prontos->capacidade;
             fila_prontos->processos[index]->tempo_espera++;
         }
 
-        // IMPRESSÃO DA LINHA DO TEMPO (Coloque no final do 'for' do relógio)
+        
             printf("T=%03d | CPU: ", tempo);
             if (processo_na_cpu != NULL) printf("P%d ", processo_na_cpu->id);
             else printf("---");
@@ -199,7 +199,7 @@ int main() {
 
     // 2. Coletando os dados de cada processo
     for (int i = 0; i < num_processos; i++) {
-        processos[i].id = i + 1; // IDs começam em 1 (P1, P2...)
+        processos[i].id = i + 1;
         printf("\nConfigurando o Processo P%d:\n", processos[i].id);
         
         printf("Tempo de CPU (por rodada): ");
@@ -231,12 +231,8 @@ int main() {
     printf("\n--- INICIANDO SIMULACAO ---\n");
     printf("Tempo | CPU       | DISCO\n");
     printf("----------------------------------\n");
+
     
-    // NOTA: Para imprimir a linha do tempo, você pode adicionar um printf
-    // no final do laço 'for' da função executarSimulacao() parecida com esta:
-    // printf("T=%02d  | %s | %s\n", tempo, 
-    //        processo_na_cpu ? "PX" : "Livre", 
-    //        processo_no_disco ? "PX" : "Livre");
     
     executarSimulacao(processos, num_processos, quantum, tempo_total);
 
@@ -271,7 +267,7 @@ int main() {
     printf("Tempo medio de espera: %.2f unidades de tempo\n", tempo_medio_espera);
     printf("Uso da CPU (%%): %.2f%%\n", uso_cpu_percentual);
 
-    // Liberando a memória (boa prática em C)
+    
     free(processos);
 
     return 0;
