@@ -2,7 +2,15 @@
 #include <stdlib.h>
 #include <stdbool.h>
 
-// Definindo os estados possíveis de um processo para facilitar a leitura
+// Definição dos Algoritmos Suportados
+typedef enum {
+    ROUND_ROBIN = 1,
+    FCFS,
+    SJF,
+    PRIORIDADE,
+    MULTINIVEL
+} Algoritmo;
+
 typedef enum { 
     PRONTO, 
     NA_CPU, 
@@ -10,37 +18,34 @@ typedef enum {
     FINALIZADO 
 } Estado;
 
-// Estrutura principal do Processo
 typedef struct {
-    int id;                     // Identificador do processo (Ex: 1 para P1)
+    int id;                     
+    int tempo_cpu_necessario;   
+    int tempo_disco_necessario; 
+    int rodadas_totais;         
     
-    // Tempos necessários definidos pelo usuário
-    int tempo_cpu_necessario;   // Tempo que precisa na CPU por rodada
-    int tempo_disco_necessario; // Tempo que precisa no disco por rodada
-    int rodadas_totais;         // Quantas rodadas ele precisa fazer no total
+    // Novos atributos para os novos escalonadores
+    int prioridade;             // Usado no escalonamento por PRIORIDADE (menor valor = maior prioridade)
+    int nivel_fila;             // Usado no MULTINIVEL (1 = Alta/RR, 2 = Baixa/FCFS)
     
-    // Controles de execução (o que vai mudar durante a simulação)
-    int tempo_cpu_executado;    // Quanto tempo já rodou na CPU na rodada atual
-    int tempo_disco_executado;  // Quanto tempo já rodou no disco na rodada atual
-    int rodadas_concluidas;     // Quantas rodadas completas ele já fez
-    Estado estado;              // Estado atual (Pronto, CPU, Disco, Finalizado)
+    int tempo_cpu_executado;    
+    int tempo_disco_executado;  
+    int rodadas_concluidas;     
+    Estado estado;              
     
-    // Métricas para a saída final
-    int tempo_espera;           // Tempo total gasto na fila de prontos
-    int tempo_resposta;         // Instante em que entrou na CPU pela 1ª vez
-    bool ja_entrou_cpu;         // Flag para saber se já calculamos o tempo de resposta
+    int tempo_espera;           
+    int tempo_resposta;         
+    bool ja_entrou_cpu;         
 } Processo;
 
-// Estrutura para representar a Fila Circular (FIFO)
 typedef struct {
-    Processo** processos; // Array de ponteiros para os processos
-    int capacidade;       // Tamanho máximo da fila
-    int inicio;           // Índice do primeiro elemento
-    int fim;              // Índice do último elemento
-    int tamanho;          // Quantidade atual de processos na fila
+    Processo** processos;
+    int capacidade;       
+    int inicio;           
+    int fim;              
+    int tamanho;          
 } Fila;
 
-// 1. Função para inicializar a fila na memória
 Fila* criarFila(int capacidade) {
     Fila* f = (Fila*)malloc(sizeof(Fila));
     f->capacidade = capacidade;
@@ -51,153 +56,210 @@ Fila* criarFila(int capacidade) {
     return f;
 }
 
-// 2. Função para verificar se a fila está vazia
 bool filaVazia(Fila* f) {
     return (f->tamanho == 0);
 }
 
-// 3. Função para INSERIR um processo no final da fila
 void enfileirar(Fila* f, Processo* p) {
     if (f->tamanho == f->capacidade) {
         printf("Erro: Fila cheia!\n");
         return;
     }
-    
     f->fim = (f->fim + 1) % f->capacidade; 
     f->processos[f->fim] = p;
     f->tamanho++;
 }
 
-// 4. Função para REMOVER o processo do início da fila (para ir para a CPU/Disco)
 Processo* desenfileirar(Fila* f) {
-    if (filaVazia(f)) {
-        return NULL;
-    }
+    if (filaVazia(f)) return NULL;
     Processo* p = f->processos[f->inicio];
     f->inicio = (f->inicio + 1) % f->capacidade;
     f->tamanho--;
     return p;
-
 }
 
-void executarSimulacao(Processo processos[], int num_processos, int quantum, int tempo_total) {
-    Fila* fila_prontos = criarFila(num_processos);
+// Função auxiliar para ordenar a fila para SJF e Prioridade
+void ordenarFila(Fila* f, Algoritmo alg) {
+    if (f->tamanho <= 1) return;
+    
+    // Bubble sort simples adaptado para a fila circular
+    for (int i = 0; i < f->tamanho - 1; i++) {
+        for (int j = 0; j < f->tamanho - i - 1; j++) {
+            int idx1 = (f->inicio + j) % f->capacidade;
+            int idx2 = (f->inicio + j + 1) % f->capacidade;
+            
+            bool deve_trocar = false;
+            if (alg == SJF) {
+                // Menor job (tempo de CPU) primeiro
+                if (f->processos[idx1]->tempo_cpu_necessario > f->processos[idx2]->tempo_cpu_necessario) {
+                    deve_trocar = true;
+                }
+            } else if (alg == PRIORIDADE) {
+                // Menor número de prioridade = mais alta
+                if (f->processos[idx1]->prioridade > f->processos[idx2]->prioridade) {
+                    deve_trocar = true;
+                }
+            }
+            
+            if (deve_trocar) {
+                Processo* temp = f->processos[idx1];
+                f->processos[idx1] = f->processos[idx2];
+                f->processos[idx2] = temp;
+            }
+        }
+    }
+}
+
+void executarSimulacao(Processo processos[], int num_processos, int quantum, int tempo_total, Algoritmo alg) {
+    Fila* fila_prontos = criarFila(num_processos);       // Fila Principal (Ou Nível 1)
+    Fila* fila_prontos_q2 = criarFila(num_processos);    // Fila Nível 2 (Apenas para Multinível)
     Fila* fila_disco = criarFila(num_processos);
     
-    // Todos os processos começam na fila de prontos no tempo 0
     for(int i = 0; i < num_processos; i++) {
-        enfileirar(fila_prontos, &processos[i]);
+        if (alg == MULTINIVEL && processos[i].nivel_fila == 2) {
+            enfileirar(fila_prontos_q2, &processos[i]);
+        } else {
+            enfileirar(fila_prontos, &processos[i]);
+        }
     }
 
     Processo* processo_na_cpu = NULL;
     Processo* processo_no_disco = NULL;
     
-    int tempo_uso_cpu_atual = 0; // Conta o uso do quantum
+    int tempo_uso_cpu_atual = 0; 
     int tempo_uso_disco_atual = 0;
 
-    // O RELÓGIO DO SISTEMA
     for (int tempo = 0; tempo < tempo_total; tempo++) {
         
-        // ---------------------------------------------------------
-        // FASE 1: GERENCIAR O DISCO (E/S)
-        // ---------------------------------------------------------
+        // --- FASE 1: GERENCIAR O DISCO (E/S) ---
         if (processo_no_disco != NULL) {
             processo_no_disco->tempo_disco_executado++;
             tempo_uso_disco_atual++;
             
-            // Se terminou o tempo de disco necessário nesta rodada
             if (tempo_uso_disco_atual == processo_no_disco->tempo_disco_necessario) {
                 processo_no_disco->rodadas_concluidas++;
                 
-                // Se ainda tem rodadas para fazer, volta para a fila de Prontos (CPU)
                 if (processo_no_disco->rodadas_concluidas < processo_no_disco->rodadas_totais) {
-                    processo_no_disco->tempo_cpu_executado = 0; // Zera para a próxima rodada
+                    processo_no_disco->tempo_cpu_executado = 0; 
                     processo_no_disco->tempo_disco_executado = 0;
                     processo_no_disco->estado = PRONTO;
-                    enfileirar(fila_prontos, processo_no_disco);
+                    
+                    // Retorna para a fila correta
+                    if (alg == MULTINIVEL && processo_no_disco->nivel_fila == 2) {
+                        enfileirar(fila_prontos_q2, processo_no_disco);
+                    } else {
+                        enfileirar(fila_prontos, processo_no_disco);
+                    }
                 } else {
                     processo_no_disco->estado = FINALIZADO;
                 }
-                processo_no_disco = NULL; // Libera o disco
+                processo_no_disco = NULL; 
             }
         }
 
-        // Se o disco estiver livre, pega o próximo da fila de bloqueados
         if (processo_no_disco == NULL && !filaVazia(fila_disco)) {
             processo_no_disco = desenfileirar(fila_disco);
             processo_no_disco->estado = NO_DISCO;
             tempo_uso_disco_atual = processo_no_disco->tempo_disco_executado;
         }
 
-        // ---------------------------------------------------------
-        // FASE 2: GERENCIAR A CPU (ROUND-ROBIN)
-        // ---------------------------------------------------------
+        // --- FASE 2: GERENCIAR A CPU ---
         if (processo_na_cpu != NULL) {
             processo_na_cpu->tempo_cpu_executado++;
             tempo_uso_cpu_atual++;
             
-            // Caso A: O processo terminou sua execução na CPU antes ou exatamente no Quantum
-            if (processo_na_cpu->tempo_cpu_executado == processo_na_cpu->tempo_cpu_necessario) {
-                processo_na_cpu->estado = NO_DISCO;
-                enfileirar(fila_disco, processo_na_cpu); // Vai para a fila do disco
-                processo_na_cpu = NULL; // Libera a CPU
-            } 
-            // Caso B: O Quantum estourou, mas o processo ainda precisa de CPU (Preempção)
-            else if (tempo_uso_cpu_atual == quantum) {
-                processo_na_cpu->estado = PRONTO;
-                enfileirar(fila_prontos, processo_na_cpu); // Volta para o final da fila de prontos
-                processo_na_cpu = NULL; // Libera a CPU
-            }
-        }
-
-        // Se a CPU estiver livre, pega o próximo da fila de prontos
-        if (processo_na_cpu == NULL && !filaVazia(fila_prontos)) {
-            processo_na_cpu = desenfileirar(fila_prontos);
-            processo_na_cpu->estado = NA_CPU;
-            tempo_uso_cpu_atual = 0; // Zera o contador do Quantum para o novo processo
+            bool cpu_terminou = (processo_na_cpu->tempo_cpu_executado == processo_na_cpu->tempo_cpu_necessario);
             
-            // Registra o tempo de resposta se for a primeira vez na CPU
-            if (!processo_na_cpu->ja_entrou_cpu) {
-                processo_na_cpu->tempo_resposta = tempo;
-                processo_na_cpu->ja_entrou_cpu = true;
+            // Regra de preempção: Ocorre no RR ou no Multinível (se estiver na fila 1 de RR)
+            bool preempcao_quantum = false;
+            if ((alg == ROUND_ROBIN) || (alg == MULTINIVEL && processo_na_cpu->nivel_fila == 1)) {
+                if (tempo_uso_cpu_atual == quantum && !cpu_terminou) {
+                    preempcao_quantum = true;
+                }
+            }
+
+            if (cpu_terminou) {
+                processo_na_cpu->estado = NO_DISCO;
+                enfileirar(fila_disco, processo_na_cpu); 
+                processo_na_cpu = NULL; 
+            } 
+            else if (preempcao_quantum) {
+                processo_na_cpu->estado = PRONTO;
+                if (alg == MULTINIVEL && processo_na_cpu->nivel_fila == 2) {
+                    enfileirar(fila_prontos_q2, processo_na_cpu);
+                } else {
+                    enfileirar(fila_prontos, processo_na_cpu);
+                }
+                processo_na_cpu = NULL; 
             }
         }
 
-        // ---------------------------------------------------------
-        // FASE 3: ATUALIZAR MÉTRICAS (TEMPO DE ESPERA)
-        // ---------------------------------------------------------
-        // Todo processo que está na fila de prontos está esperando
+        if (processo_na_cpu == NULL) {
+            // Se for SJF ou PRIORIDADE, ordenamos a fila antes de pegar o próximo
+            if (alg == SJF || alg == PRIORIDADE) {
+                ordenarFila(fila_prontos, alg);
+            }
+
+            // Lógica de seleção (Multinível vs Normal)
+            if (!filaVazia(fila_prontos)) {
+                processo_na_cpu = desenfileirar(fila_prontos);
+            } else if (alg == MULTINIVEL && !filaVazia(fila_prontos_q2)) {
+                processo_na_cpu = desenfileirar(fila_prontos_q2);
+            }
+
+            if (processo_na_cpu != NULL) {
+                processo_na_cpu->estado = NA_CPU;
+                tempo_uso_cpu_atual = 0; 
+                
+                if (!processo_na_cpu->ja_entrou_cpu) {
+                    processo_na_cpu->tempo_resposta = tempo;
+                    processo_na_cpu->ja_entrou_cpu = true;
+                }
+            }
+        }
+
+        // --- FASE 3: ATUALIZAR MÉTRICAS ---
         for (int i = 0; i < fila_prontos->tamanho; i++) {
-        
             int index = (fila_prontos->inicio + i) % fila_prontos->capacidade;
             fila_prontos->processos[index]->tempo_espera++;
         }
+        if (alg == MULTINIVEL) {
+            for (int i = 0; i < fila_prontos_q2->tamanho; i++) {
+                int index = (fila_prontos_q2->inicio + i) % fila_prontos_q2->capacidade;
+                fila_prontos_q2->processos[index]->tempo_espera++;
+            }
+        }
 
-        
-            printf("T=%03d | CPU: ", tempo);
-            if (processo_na_cpu != NULL) printf("P%d ", processo_na_cpu->id);
-            else printf("---");
-
-            printf(" | DISCO: ");
-            if (processo_no_disco != NULL) printf("P%d ", processo_no_disco->id);
-            else printf("---");
-        
-            printf("\n");
+        printf("T=%03d | CPU: ", tempo);
+        if (processo_na_cpu != NULL) printf("P%d ", processo_na_cpu->id);
+        else printf("---");
+        printf(" | DISCO: ");
+        if (processo_no_disco != NULL) printf("P%d ", processo_no_disco->id);
+        else printf("---");
+        printf("\n");
     }
 }
 
 int main() {
-    int num_processos, quantum, tempo_total;
+    int num_processos, quantum = 0, tempo_total, escolha_alg;
+    Algoritmo alg_escolhido;
 
-    // 1. Coletando os parâmetros gerais
-    printf("--- SIMULADOR ROUND-ROBIN COM E/S ---\n");
+    printf("--- SIMULADOR DE ESCALONAMENTO ---\n");
+    printf("Escolha o Algoritmo:\n");
+    printf("1 - Round-Robin\n");
+    printf("2 - FCFS (Primeiro a Chegar, Primeiro a Sair)\n");
+    printf("3 - SJF (Menor Job Primeiro - Nao Preemptivo)\n");
+    printf("4 - Prioridade (Nao Preemptivo)\n");
+    printf("5 - Filas Multiniveis (Q1: RR, Q2: FCFS)\n");
+    printf("Opcao: ");
+    scanf("%d", &escolha_alg);
+    alg_escolhido = (Algoritmo)escolha_alg;
+
     printf("Digite a quantidade de processos (N): ");
     scanf("%d", &num_processos);
 
-    // Alocando o array de processos dinamicamente
     Processo* processos = (Processo*)malloc(num_processos * sizeof(Processo));
 
-    // 2. Coletando os dados de cada processo
     for (int i = 0; i < num_processos; i++) {
         processos[i].id = i + 1;
         printf("\nConfigurando o Processo P%d:\n", processos[i].id);
@@ -211,7 +273,20 @@ int main() {
         printf("Quantidade de rodadas: ");
         scanf("%d", &processos[i].rodadas_totais);
 
-        // Inicializando as variáveis de controle com zero
+        if (alg_escolhido == PRIORIDADE) {
+            printf("Prioridade (menor valor = mais prioridade): ");
+            scanf("%d", &processos[i].prioridade);
+        } else {
+            processos[i].prioridade = 0;
+        }
+
+        if (alg_escolhido == MULTINIVEL) {
+            printf("Fila alvo (1 = Alta Prioridade/RR, 2 = Baixa Prioridade/FCFS): ");
+            scanf("%d", &processos[i].nivel_fila);
+        } else {
+            processos[i].nivel_fila = 1;
+        }
+
         processos[i].tempo_cpu_executado = 0;
         processos[i].tempo_disco_executado = 0;
         processos[i].rodadas_concluidas = 0;
@@ -221,25 +296,23 @@ int main() {
         processos[i].ja_entrou_cpu = false;
     }
 
-    printf("\nDigite o quantum da CPU: ");
-    scanf("%d", &quantum);
+    if (alg_escolhido == ROUND_ROBIN || alg_escolhido == MULTINIVEL) {
+        printf("\nDigite o quantum da CPU: ");
+        scanf("%d", &quantum);
+    }
     
     printf("Digite o tempo total de simulacao: ");
     scanf("%d", &tempo_total);
 
-    // 3. Rodando a simulação
     printf("\n--- INICIANDO SIMULACAO ---\n");
     printf("Tempo | CPU       | DISCO\n");
     printf("----------------------------------\n");
 
-    
-    
-    executarSimulacao(processos, num_processos, quantum, tempo_total);
+    executarSimulacao(processos, num_processos, quantum, tempo_total, alg_escolhido);
 
-    // 4. Calculando as Saídas Esperadas
     int processos_finalizados = 0;
     int soma_tempo_espera = 0;
-    int tempo_cpu_ocupada = 0; // Você pode calcular isso varrendo os processos
+    int tempo_cpu_ocupada = 0;
 
     printf("\n--- RESULTADOS FINAIS ---\n");
     for (int i = 0; i < num_processos; i++) {
@@ -248,7 +321,6 @@ int main() {
         }
         soma_tempo_espera += processos[i].tempo_espera;
         
-        // O tempo que a CPU trabalhou para esse processo
         tempo_cpu_ocupada += (processos[i].rodadas_concluidas * processos[i].tempo_cpu_necessario);
         tempo_cpu_ocupada += processos[i].tempo_cpu_executado; 
 
@@ -258,7 +330,6 @@ int main() {
         printf("  - Status: %s\n", processos[i].estado == FINALIZADO ? "Finalizado" : "Incompleto");
     }
 
-    // Cálculos Finais
     float uso_cpu_percentual = ((float)tempo_cpu_ocupada / tempo_total) * 100;
     float tempo_medio_espera = (float)soma_tempo_espera / num_processos;
 
@@ -267,8 +338,6 @@ int main() {
     printf("Tempo medio de espera: %.2f unidades de tempo\n", tempo_medio_espera);
     printf("Uso da CPU (%%): %.2f%%\n", uso_cpu_percentual);
 
-    
     free(processos);
-
     return 0;
 }
